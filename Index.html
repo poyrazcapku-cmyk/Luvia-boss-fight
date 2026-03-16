@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Luvia Boss Fight - Master Edition</title>
+    <style>
+        body { margin: 0; background: #000; overflow: hidden; touch-action: none; color: white; font-family: 'Courier New', monospace; }
+        canvas { display: block; }
+        #ui { position: absolute; top: 10px; width: 100%; text-align: center; pointer-events: none; z-index: 10; }
+        #hp-bar { width: 250px; height: 12px; border: 2px solid white; margin: 5px auto; background: #333; }
+        #hp-fill { width: 100%; height: 100%; background: #ff0000; transition: width 0.3s; }
+        #player-ui { position: absolute; bottom: 150px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; z-index: 10; }
+        #player-hp-bar { width: 100px; height: 15px; border: 2px solid white; background: #333; }
+        #player-hp-fill { width: 100%; height: 100%; background: #ffff00; transition: width 0.2s; }
+        #controls { position: absolute; bottom: 20px; width: 100%; display: flex; justify-content: space-around; padding: 0 10px; box-sizing: border-box; z-index: 20; }
+        .d-pad { display: grid; grid-template-columns: repeat(3, 55px); grid-template-rows: repeat(2, 55px); gap: 5px; }
+        .btn { width: 55px; height: 55px; background: rgba(255,255,255,0.15); border: 2px solid white; border-radius: 12px; display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 20px; user-select: none; }
+        #fire-btn { width: 90px; height: 90px; border-radius: 50%; background: rgba(255,255,0,0.25); border: 3px solid #ff0; align-self: center; }
+        #death-screen { position: absolute; top: 40%; left: 50%; transform: translate(-50%, -50%); display: none; z-index: 100; text-align: center; }
+        #death-screen img { width: 280px; filter: drop-shadow(0 0 10px red); }
+    </style>
+</head>
+<body>
+
+    <div id="ui">
+        <div style="font-weight: bold; letter-spacing: 2px;">LUVIA</div>
+        <div id="hp-bar"><div id="hp-fill"></div></div>
+        <div id="turn-txt" style="color: yellow; font-size: 16px;">SAVUNMA SIRASI</div>
+    </div>
+
+    <div id="player-ui">
+        <span>HP</span>
+        <div id="player-hp-bar"><div id="player-hp-fill"></div></div>
+        <div id="hp-num">25 / 25</div>
+    </div>
+
+    <div id="death-screen"><img src="öldün.png" alt="Öldün"><p style="color: white; margin-top: 20px;">Yenilemek için dokun</p></div>
+
+    <canvas id="game"></canvas>
+
+    <div id="controls">
+        <div class="d-pad">
+            <div></div><div class="btn" id="up">↑</div><div></div>
+            <div class="btn" id="left">←</div><div class="btn" id="down">↓</div><div class="btn" id="right">→</div>
+        </div>
+        <div class="btn" id="fire-btn">ATEŞ</div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById("game");
+        const ctx = canvas.getContext("2d");
+        const hpFill = document.getElementById("hp-fill");
+        const playerHpFill = document.getElementById("player-hp-fill");
+        const hpNum = document.getElementById("hp-num");
+        const turnTxt = document.getElementById("turn-txt");
+        const deathScreen = document.getElementById("death-screen");
+
+        const dpr = window.devicePixelRatio || 1;
+        let box = { x: 0, y: 0, w: 0, h: 0 };
+        const imgs = {};
+        ["luvia", "yellowsoul", "yellowsoulmermi", "kutu", "yelpaze", "hedef", "saldırı", "yıldız", "megayıldız", "öldün"].forEach(name => {
+            imgs[name] = new Image();
+            imgs[name].src = name + ".png";
+        });
+
+        let turn = "defense", bossHp = 2500, playerHp = 25, keys = {}, bullets = [], bossProjectiles = [];
+        let attackScale = 2.5, timer = 0, frameCount = 0, lastFireTime = 0, isGameOver = false, isBossDead = false;
+        let bossOpacity = 1.0, invincibilityFrames = 0, player = { x: 0, y: 0, speed: 5.2 };
+        let cheatCount = 0, isCheatActive = false;
+
+        function resize() {
+            canvas.width = window.innerWidth * dpr; canvas.height = window.innerHeight * dpr;
+            canvas.style.width = window.innerWidth + "px"; canvas.style.height = window.innerHeight + "px";
+            ctx.scale(dpr, dpr); ctx.imageSmoothingEnabled = false;
+            box.w = window.innerWidth - 80; box.h = 180;
+            box.x = window.innerWidth / 2 - box.w / 2; box.y = window.innerHeight / 2 - 80;
+        }
+        window.addEventListener('resize', resize); resize();
+        player.x = box.x + box.w / 2; player.y = box.y + box.h / 2;
+
+        const setupBtn = (id) => {
+            const el = document.getElementById(id);
+            el.addEventListener("touchstart", (e) => { e.preventDefault(); keys[id] = true; if(id === "fire-btn") fire(); });
+            el.addEventListener("touchend", (e) => { e.preventDefault(); keys[id] = false; });
+        };
+        ["up", "down", "left", "right", "fire-btn"].forEach(setupBtn);
+
+        // Hile Aktivasyonu: Sol üst köşeye 3 tık
+        window.addEventListener("touchstart", (e) => {
+            if (e.touches[0].clientX < 60 && e.touches[0].clientY < 60) {
+                cheatCount++;
+                if (cheatCount >= 3) {
+                    isCheatActive = true; playerHp = 999; player.speed = 8.5;
+                    turnTxt.innerText = "HİLE AKTİF: TANRI MODU"; turnTxt.style.color = "#00ff00"; updateUI();
+                }
+            } else { cheatCount = 0; }
+            if(isGameOver) location.reload();
+        });
+
+        function takeDamage() {
+            if (invincibilityFrames <= 0 && !isBossDead && !isCheatActive) {
+                playerHp -= 5; invincibilityFrames = 60; 
+                if (playerHp <= 0) { playerHp = 0; isGameOver = true; deathScreen.style.display = "block"; document.getElementById("controls").style.display = "none"; }
+                updateUI();
+            }
+        }
+
+        function updateUI() {
+            playerHpFill.style.width = (playerHp / (isCheatActive?999:25) * 100) + "%";
+            hpNum.innerText = playerHp + (isCheatActive ? " / ∞" : " / 25");
+            hpFill.style.width = (Math.max(0, bossHp) / 2500 * 100) + "%";
+        }
+
+        function fire() {
+            if (isGameOver || isBossDead) return;
+            const now = Date.now();
+            if (now - lastFireTime > (isCheatActive ? 80 : 250)) {
+                if (turn === "defense") bullets.push({ x: player.x, y: player.y - 15 });
+                else if (turn === "attack") checkAttack();
+                lastFireTime = now;
+            }
+        }
+
+        function checkAttack() {
+            let diff = Math.abs(attackScale - 1.0);
+            let dmg = diff < 0.15 ? 500 : (diff < 0.4 ? 200 : 60);
+            bossHp -= (isCheatActive ? 1000 : dmg);
+            if(bossHp <= 0) { bossHp = 0; isBossDead = true; }
+            updateUI(); if(!isBossDead) setTimeout(() => switchTurn("defense"), 600);
+        }
+
+        function switchTurn(t) {
+            if (isBossDead) return;
+            turn = t; timer = 0; attackScale = 2.5;
+            turnTxt.innerText = t === "defense" ? "SAVUNMA SIRASI" : "SALDIRI SIRASI";
+            if(t === "defense") { bossProjectiles = []; player.x = box.x + box.w / 2; player.y = box.y + box.h / 2; }
+        }
+
+        function update() {
+            ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+            if (!isGameOver) frameCount++;
+            if (invincibilityFrames > 0) invincibilityFrames--;
+
+            let bossXSide = Math.sin(frameCount * 0.01) * 30;
+            let bossCenter = window.innerWidth/2 + bossXSide;
+            let breath = Math.sin(Date.now() * 0.002) * 10;
+
+            ctx.save();
+            if(isBossDead) {
+                bossOpacity -= 0.005; if(bossOpacity < 0) bossOpacity = 0;
+                ctx.globalAlpha = bossOpacity; bossCenter += (Math.random() - 0.5) * 5;
+            }
+            ctx.drawImage(imgs.luvia, bossCenter - 120, 30 - breath, 240, 260 + breath);
+            ctx.restore();
+
+            if(isGameOver) { requestAnimationFrame(update); return; }
+
+            if(turn === "defense" && !isBossDead) {
+                ctx.drawImage(imgs.kutu, box.x, box.y, box.w, box.h);
+                if(keys.up && player.y > box.y + 20) player.y -= player.speed;
+                if(keys.down && player.y < box.y + box.h - 20) player.y += player.speed;
+                if(keys.left && player.x > box.x + 20) player.x -= player.speed;
+                if(keys.right && player.x < box.x + box.w - 20) player.x += player.speed;
+
+                timer++;
+                if(timer % 55 === 0) bossProjectiles.push({type:'yelpaze', x:bossCenter, y:120, angle:Math.atan2(player.y-120, player.x-bossCenter), speed:4.2});
+                if(timer % 45 === 0) bossProjectiles.push({type:'yıldız', x:box.x + Math.random()*box.w, y:box.y-20, speed:2.5, isMini:false});
+                if(timer % 180 === 0) bossProjectiles.push({type:'megayıldız', x:box.x + Math.random()*box.w, y:box.y-30, speed:1.8});
+
+                for (let i = bossProjectiles.length - 1; i >= 0; i--) {
+                    let p = bossProjectiles[i]; p.y += p.speed;
+                    if(p.type === 'yelpaze') { p.x += Math.cos(p.angle)*p.speed; p.y += (Math.sin(p.angle)*p.speed)-p.speed; }
+                    if(p.isMini) { p.x += p.vx; p.y += p.vy - p.speed; }
+
+                    ctx.save(); ctx.translate(p.x, p.y);
+                    if(p.type === 'yelpaze') { ctx.rotate(p.angle + Math.PI/2); ctx.drawImage(imgs.yelpaze, -18, -18, 36, 36); }
+                    else if(p.type === 'megayıldız') { ctx.rotate(frameCount*0.03); ctx.drawImage(imgs.megayıldız, -30, -30, 60, 60); }
+                    else { ctx.rotate(frameCount*(p.isMini?0.12:0.06)); let s=p.isMini?18:34; ctx.drawImage(imgs.yıldız, -s/2, -s/2, s, s); }
+                    ctx.restore();
+
+                    if (Math.hypot(p.x-player.x, p.y-player.y) < (p.type==='megayıldız'?25:12)) takeDamage();
+
+                    for (let bi = bullets.length - 1; bi >= 0; bi--) {
+                        let b = bullets[bi];
+                        if(Math.hypot(p.x-b.x, p.y-b.y) < 30) {
+                            if(isCheatActive) { bossHp -= 20; updateUI(); if(bossHp<=0) isBossDead=true; }
+                            if(p.type === 'megayıldız') {
+                                for(let j=0; j<10; j++) { let a=(Math.PI*2/10)*j; bossProjectiles.push({type:'yıldız', x:p.x, y:p.y, speed:2, vx:Math.cos(a)*2.5, vy:Math.sin(a)*2.5, isMini:true}); }
+                            } else if(p.type === 'yıldız' && !p.isMini) {
+                                for(let j=0; j<3; j++) bossProjectiles.push({type:'yıldız', x:p.x, y:p.y, speed:3.5, vx:(j-1)*1.8, vy:0, isMini:true});
+                            }
+                            bossProjectiles.splice(i, 1); bullets.splice(bi, 1); break;
+                        }
+                    }
+                    if(p.y > window.innerHeight + 50 || p.y < -50 || p.x < -50 || p.x > window.innerWidth + 50) bossProjectiles.splice(i, 1);
+                }
+                bullets.forEach((b, i) => { b.y -= 10; ctx.drawImage(imgs.yellowsoulmermi, b.x-8, b.y, 16, 32); if(b.y < 0) bullets.splice(i, 1); });
+                if (invincibilityFrames % 4 < 2) ctx.drawImage(imgs.yellowsoul, player.x-10, player.y-10, 20, 20);
+                if(timer > 700) switchTurn("attack");
+            } else if (turn === "attack" && !isBossDead) {
+                let tx = window.innerWidth/2, ty = box.y + box.h/2;
+                ctx.drawImage(imgs.hedef, tx-90, ty-90, 180, 180);
+                attackScale -= 0.022; if(attackScale < 0) switchTurn("defense");
+                let s = 180 * attackScale; ctx.drawImage(imgs.saldırı, tx-s/2, ty-s/2, s, s);
+            }
+            requestAnimationFrame(update);
+        }
+        update();
+    </script>
+</body>
+</html>
